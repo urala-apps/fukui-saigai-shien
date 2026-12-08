@@ -49,6 +49,17 @@
 AI がつながらないとき・月の上限を超えたときは、自動で FAQ の答えに切り替わります。
 API の鍵はリポジトリに書かないこと。
 
+## ふくいＤＸ加速化補助金（`dx`）
+
+```html
+<script src="https://urala-apps.github.io/fukui-saigai-shien/w.js" data-id="dx" async></script>
+```
+
+- 見本：`dx.html`。設定：`bots/dx.json`。資料：`bots/dx.koubo.txt`（チラシ・募集要領）、`dx.koufu.txt`（交付要領）、`dx.manual.txt`（交付事務マニュアル）、`dx.shishutsu.txt`（採択者向け説明資料・補助対象経費の支出管理について）、`dx.yoshiki.txt`（様式第１〜第１５）
+- 資料の元は Google ドライブ「デジタル支援事務局/01_ふくいDX加速化補助金/01_要領・様式」の PDF・docx（`pdftotext -layout`・`pandoc -t plain` でテキストにした）
+- AI の関数は `supabase/functions/dx-chat`（`chat` を写して、資料の名前・出典の書き方・案内のしかたを DX 向けにしたもの。`bot` が `dx` のときだけ答える）。表は `chat` と共通
+- 募集期間はチラシの延長後（６月３０日）、補助事業期間は令和９年１月３１日までで案内する（募集要領の本文と食い違う所は `dx.koubo.txt` の先頭に注記）
+
 ## 手元で見る
 
 ```sh
