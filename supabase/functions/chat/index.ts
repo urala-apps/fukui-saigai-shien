@@ -1,7 +1,10 @@
 // お問い合わせチャットの AI 回答（Supabase Edge Function）
 //   POST { bot, messages: [{ role, content }] } → { answer, src, choices, handoff }
-//   - お客さんの設定・資料は配信元（GitHub Pages）の bots/<bot>.json と、そこに書いた knowledge のファイル
-//   - 公開しない参考メモは chat_notes 表（個人名などを除いて入れる）。AI には「取り扱い」の資料として渡し、出どころは言わせない
+//   - お客さんの設定は配信元（GitHub Pages）の bots/<bot>.json
+//   - 資料（公募要領・車両の取扱い・様式・取り扱い・FAQ）は、管理者ページ（admin/）から上げたもの（chat_docs 表の、種類ごとに一番新しい行）を読む。
+//     表にない種類は、これまでどおり knowledge のファイル・chat_notes 表・bots/<bot>.json の FAQ を読む
+//   - 「取り扱い」は公開しない資料（個人名などを除いて入れる）。AI にはそのまま決まりとして渡し、出どころは言わせない
+//   - GET ?bot=<id>&faq=1 で、いまの FAQ を返す（小窓が AI につながらないときの答えに使う。公開している FAQ だけ）
 //   - 呼び出し元は設定の allowed_origins に書いたドメインだけ
 //   - お客さんごとの月の上限は chat_usage 表で数える（上限を超えたら FAQ に任せる）
 //   - 質問と答えは chat_logs 表に残す（電話番号・メールアドレスは伏せ字。保存期間は無制限）
@@ -16,10 +19,13 @@ let client: Anthropic | null = null;  // 鍵が入る前でも落ちないよう
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
 type Bot = { id: string; name: string; allowed_origins: string[]; knowledge?: string[]; monthly_limit?: number };
-type Loaded = { bot: Bot; system: string; at: number };
+type Faq = { q: string; a: string; src: string; k?: string };
+type Loaded = { bot: Bot; system: string; faq: Faq[]; at: number };
 const cache = new Map<string, Loaded>();
 // 資料の名前（出典の欄に出るので、ファイル名ではなく利用者向けの名前にする）
 const DOC_NAMES: Record<string, string> = { "koubo.txt": "公募要領", "sharyo.txt": "車両の取扱い", "yoshiki.txt": "様式の記入のしかた" };
+const KIND_NAMES: Record<string, string> = { koubo: "公募要領", sharyo: "車両の取扱い", yoshiki: "様式の記入のしかた" };
+const TTL = 2 * 60_000;  // 管理者ページで上げた資料が、遅くとも2分で答えに反映されるように
 
 type Answer = { answer: string; src: string; choices: string[]; handoff: boolean };
 const ANSWER_SCHEMA = {
@@ -34,18 +40,32 @@ const ANSWER_SCHEMA = {
 
 async function load(id: string): Promise<Loaded | null> {
   const hit = cache.get(id);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
+  if (hit && Date.now() - hit.at < TTL) return hit;
   const r = await fetch(`${BOTS_BASE}bots/${id}.json`);
   if (!r.ok) return null;
-  const bot = await r.json() as Bot & { faq?: { q: string; a: string; src: string }[] };
+  const bot = await r.json() as Bot & { faq?: Faq[] };
+  // 管理者ページで上げた資料（種類ごとに一番新しいもの）
+  const latest: Record<string, { body: string; faq: Faq[] }> = {};
+  const { data: rows, error: derr } = await db.from("chat_docs").select("kind, body, faq").eq("bot", id).order("id", { ascending: false }).limit(100);
+  if (derr) console.error("docs", derr.message);
+  for (const row of rows ?? []) if (!latest[row.kind]) latest[row.kind] = { body: row.body ?? "", faq: Array.isArray(row.faq) ? row.faq : [] };
   const docs: string[] = [];
+  const done = new Set<string>();
+  for (const kind of ["koubo", "sharyo", "yoshiki"]) {
+    if (latest[kind]?.body) { docs.push(`<document name="${KIND_NAMES[kind]}">\n${latest[kind].body}\n</document>`); done.add(kind); }
+  }
+  // 表にない種類だけ、配信元のファイルを読む
   for (const f of bot.knowledge ?? []) {
+    const kind = f.replace(/^[^.]*\./, "").replace(/\.txt$/, "");
+    if (done.has(kind)) continue;
     const d = await fetch(`${BOTS_BASE}bots/${f}`);
     if (d.ok) docs.push(`<document name="${DOC_NAMES[f.replace(/^[^.]*\./, "")] ?? f}">\n${await d.text()}\n</document>`);
   }
-  // 公開しない参考メモ（chat_notes 表）。リポジトリには置かない
-  const { data: note } = await db.from("chat_notes").select("body").eq("bot", id).maybeSingle();
-  const faq = (bot.faq ?? []).map((f) => `Q: ${f.q}\nA: ${f.a}\n出典: ${f.src}`).join("\n\n");
+  // 公開しない「取り扱い」。表にまだなければ chat_notes 表。リポジトリには置かない
+  let noteBody = latest.toriatsukai?.body ?? "";
+  if (!noteBody) { const { data: note } = await db.from("chat_notes").select("body").eq("bot", id).maybeSingle(); noteBody = note?.body ?? ""; }
+  const faqList: Faq[] = latest.faq?.faq.length ? latest.faq.faq : (bot.faq ?? []);
+  const faq = faqList.map((f) => `Q: ${f.q}\nA: ${f.a}\n出典: ${f.src}`).join("\n\n");
   // 変わらない部分（指示＋資料）を先頭に置き、キャッシュを効かせる
   const system = `あなたは「${bot.name}」の問い合わせ窓口の案内係です。
 次の資料に書かれている内容だけをもとに、日本語でやさしく、短く（目安250字以内）答えてください。
@@ -78,11 +98,11 @@ ${faq}
 </faq>
 
 <document name="取り扱い">
-${note?.body ?? ""}
+${noteBody}
 </document>
 
 ${docs.join("\n\n")}`;
-  const v = { bot, system, at: Date.now() };
+  const v = { bot, system, faq: faqList, at: Date.now() };
   cache.set(id, v);
   return v;
 }
@@ -123,6 +143,7 @@ Deno.serve(async (req) => {
   const loaded = id ? await load(id) : null;
   if (!loaded || !loaded.bot.allowed_origins.includes(origin)) return new Response("forbidden", { status: 403 });
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
+  if (req.method === "GET" && new URL(req.url).searchParams.get("faq") === "1") return reply(origin, 200, { faq: loaded.faq });
   if (req.method !== "POST") return reply(origin, 405, { error: "method" });
 
   const msgs = (body.messages ?? []).slice(-12)
