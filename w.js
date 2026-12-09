@@ -201,6 +201,9 @@ form button.mic.on{background:#d9473a;border-color:#d9473a;color:#fff;animation:
       try { const r = await fetch(`${base}bots/${id}.json`, { cache: "no-cache" }); cfg = await r.json(); }
       catch { say("読み込めませんでした。時間をおいてお試しください。", "bot"); return; }
       if (me.dataset.api) cfg.api = me.dataset.api;
+      // AI につながらないときの答えに使う FAQ を、管理者ページで上げた最新のものにする（取れなければ設定ファイルの FAQ のまま）
+      if (cfg.api) fetch(`${cfg.api}?bot=${id}&faq=1`).then((r) => r.ok ? r.json() : null)
+        .then((j) => { if (j && Array.isArray(j.faq) && j.faq.length) cfg.faq = j.faq; }).catch(() => {});
       if (cfg.color && !me.dataset.color) host.style.setProperty("--c", cfg.color);
       $("header b").textContent = cfg.title || "ご質問";
       $(".foot").textContent = cfg.notice || "";
