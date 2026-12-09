@@ -262,5 +262,33 @@
       "a": "福井県大雨被災事業者再建支援補助金 運営事務局：電話 0776-97-6770（つながりにくい場合は 080-2955-1572 または 070-6985-6613）、メール info@fukui-saigai-shien.jp。受付は 9:00〜17:00（土日祝日を除く）です。最寄りの商工会・商工会議所でもご相談いただけます。",
       "src": "公募要領 表紙"
     }
+  ],
+  "title_admin": "大雨被災事業者再建支援補助金",
+  "docs": [
+    {
+      "slot": "youkou",
+      "name": "公募要領",
+      "files": [
+        "saigai.koubo.txt"
+      ]
+    },
+    {
+      "slot": "yoshiki",
+      "name": "様式の記入のしかた",
+      "files": [
+        "saigai.yoshiki.txt"
+      ]
+    },
+    {
+      "slot": "other",
+      "name": "車両の取扱い",
+      "files": [
+        "saigai.sharyo.txt"
+      ]
+    }
+  ],
+  "sites": [
+    "",
+    ""
   ]
 }

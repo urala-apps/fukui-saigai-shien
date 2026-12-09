@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>チャットボット管理</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+:root{--bg:#f4f6f9;--surface:#fff;--ink:#1f2328;--muted:#5f6670;--line:#dfe5e4;--main:#1d5fa8;--main-ink:#fff;--ok:#1a7f37;--err:#c62828;--warn-bg:#fff7e0;--warn-line:#f0c24b;--warn-ink:#6b4e00;--tag:#eef3fa}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141817;--surface:#1b2120;--ink:#e8eceb;--muted:#a3abaa;--line:#2e3635;--main:#8bb0f0;--main-ink:#0b1e36;--ok:#57c27a;--err:#ff8a80;--warn-bg:#2f2810;--warn-line:#8a6d1c;--warn-ink:#f3d98a;--tag:#24303f}}
+:root[data-theme="dark"]{--bg:#141817;--surface:#1b2120;--ink:#e8eceb;--muted:#a3abaa;--line:#2e3635;--main:#8bb0f0;--main-ink:#0b1e36;--ok:#57c27a;--err:#ff8a80;--warn-bg:#2f2810;--warn-line:#8a6d1c;--warn-ink:#f3d98a;--tag:#24303f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.7}
+.bar{display:flex;align-items:center;gap:12px;background:var(--main);color:var(--main-ink);padding:10px 16px}
+.bar b{flex:1;font-size:1.05rem}
+.bar button{background:transparent;color:inherit;border:1.5px solid currentColor;border-radius:8px;padding:4px 12px;font:inherit;cursor:pointer}
+main{max-width:960px;margin:0 auto;padding:20px 16px 80px}
+.lead{background:var(--warn-bg);border:1.5px solid var(--warn-line);color:var(--warn-ink);border-radius:10px;padding:8px 12px;font-size:.88rem;margin-bottom:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:18px}
+h2{font-size:1.15rem;margin:0 0 4px}
+h3{font-size:1rem;margin:18px 0 2px;padding-top:14px;border-top:1px solid var(--line)}
+h3:first-of-type{border-top:0;padding-top:0}
+.muted{color:var(--muted);font-size:.88rem}
+label{display:block;font-weight:700;font-size:.9rem;margin:12px 0 4px}
+input[type=email],input[type=password],input[type=url],input[type=text]{width:100%;max-width:520px;font:inherit;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+button.main{background:var(--main);color:var(--main-ink);border:0;border-radius:999px;padding:8px 20px;font:inherit;font-weight:700;cursor:pointer}
+button.sub{background:transparent;color:var(--main);border:1.5px solid var(--main);border-radius:999px;padding:5px 14px;font:inherit;font-size:.88rem;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
+.file{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--main);border-radius:12px;padding:6px 14px;cursor:pointer;font-weight:700;color:var(--main);font-size:.92rem}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+textarea{width:100%;min-height:220px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.msg{margin-top:6px;font-weight:700;font-size:.9rem}
+.msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
+details{margin-top:6px}
+summary{cursor:pointer;color:var(--muted);font-size:.85rem}
+.hist li{margin:4px 0;font-size:.85rem}
+.hist button{margin-left:8px;padding:1px 10px;font-size:.78rem}
+/* Q&A の表 */
+.qa{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:8px}
+.qa th,.qa td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top;text-align:left}
+.qa th{color:var(--muted);font-weight:700;white-space:nowrap}
+.qa textarea{min-height:56px;font:inherit;font-size:.88rem;padding:6px 8px}
+.qa input[type=text]{font-size:.85rem;padding:5px 8px}
+.qa select{font:inherit;font-size:.85rem;padding:4px;border:1.5px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink)}
+.qa .del{border:0;background:none;color:var(--err);cursor:pointer;font-size:.85rem}
+.qa td.c{text-align:center}
+.wrap{overflow-x:auto}
+.tag{display:inline-block;background:var(--tag);border-radius:6px;padding:0 6px;font-size:.78rem;margin-left:6px}
+.filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+[hidden]{display:none!important}
+@media (max-width:640px){.qa thead{display:none}.qa tr{display:block;border-bottom:2px solid var(--line);padding:6px 0}.qa td{display:block;border:0;padding:3px 0}.qa td.c{text-align:left}}
+</style>
+</head>
+<body>
+<div class="bar"><b id="title">チャットボット管理</b><button id="logout" hidden>ログアウト</button></div>
+<main>
+<div class="lead">チャットボットが答えに使う資料と Q&amp;A を登録するページです。登録すると、遅くとも2分ほどで答えに使われます。前の版はいつでも戻せます。</div>
+
+<section class="card" id="login">
+<h2>ログイン</h2>
+<p class="muted">管理者に登録したメールアドレスとパスワードでログインしてください。</p>
+<form id="loginForm">
+<label for="email">メールアドレス</label><input type="email" id="email" autocomplete="username" required>
+<label for="password">パスワード</label><input type="password" id="password" autocomplete="current-password" required>
+<div class="row"><button class="main" type="submit">ログイン</button></div>
+<div class="msg" id="loginMsg"></div>
+</form>
+</section>
+
+<div id="app" hidden></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+<script>
+(() => {
+  // 公開してよい鍵（ブラウザ用）。登録の読み書きはログインした管理者だけに、データベースの側で絞っている
+  const SUPABASE_URL = "https://cudnabiphusjfoieivsq.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_BfrsdlnG-pFZ5gzyFN4NwQ_rEOwrivD";
+  const BOT = "saigai";
+  // 登録する枠（補助金ごと）。中身の名前は設定ファイル（bots/<BOT>.json の topics[].docs）で変えられる
+  const SLOTS = [
+    ["youkou", "募集要項"], ["youryou", "交付要領"], ["yoshiki", "様式"], ["other", "その他の公式資料（手引き・説明資料など）"],
+  ];
+  const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const $ = (s, r = document) => r.querySelector(s);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const fmt = (t) => new Date(t).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
+  let me = "", cfg = null;
+
+  function say(box, text, ok) { box.className = "msg " + (ok === undefined ? "" : ok ? "ok" : "err"); box.textContent = text; }
+
+  // ---- ログイン ----
+  $("#loginForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const box = $("#loginMsg"); say(box, "確認しています…");
+    const { error } = await sb.auth.signInWithPassword({ email: $("#email").value.trim(), password: $("#password").value });
+    if (error) return say(box, "ログインできませんでした。メールアドレスとパスワードを確かめてください。", false);
+    start();
+  };
+  $("#logout").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+  async function start() {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return;
+    me = session.user.email || "";
+    const { data: ok } = await sb.rpc("chat_is_admin");
+    if (!ok) { say($("#loginMsg"), "このアカウントは管理者に登録されていません。", false); await sb.auth.signOut(); return; }
+    try { cfg = await (await fetch(`../bots/${BOT}.json`, { cache: "no-cache" })).json(); }
+    catch { return say($("#loginMsg"), "設定を読み込めませんでした。時間をおいてお試しください。", false); }
+    $("#title").textContent = `チャットボット管理（${cfg.topics ? cfg.topics.map((t) => t.short).join("・") : cfg.title_admin || cfg.name}）`;
+    $("#login").hidden = true; $("#app").hidden = false; $("#logout").hidden = false;
+    build();
+  }
+
+  // ---- 表の読み書き（足すだけ。前の版は残る） ----
+  async function history(kind) {
+    const { data, error } = await sb.from("chat_docs").select("id, body, faq, file_name, created_by, created_at")
+      .eq("bot", BOT).eq("kind", kind).order("id", { ascending: false }).limit(10);
+    if (error) throw error;
+    return data || [];
+  }
+  async function put(kind, row) {
+    const { error } = await sb.from("chat_docs").insert({ bot: BOT, kind, created_by: me, ...row });
+    if (error) throw error;
+  }
+  function histList(sec, rows, label, restore) {
+    const ul = $(".hist", sec); ul.replaceChildren();
+    rows.forEach((r, i) => {
+      const li = el("li", "", `${fmt(r.created_at)}　${label(r)}　${r.created_by}`);
+      if (i === 0) li.append(el("span", "", "（いまの版）"));
+      else { const b = el("button", "sub", "この版に戻す"); b.onclick = () => restore(r); li.append(b); }
+      ul.append(li);
+    });
+  }
+
+  function build() {
+    const app = $("#app");
+    // 補助金が1つのボットは、設定の docs・sites をそのまま使う（種類の名前に補助金の印を付けない）
+    const topics = cfg.topics || [{ id: "", name: cfg.name, short: "", year: cfg.year, docs: cfg.docs || [], sites: cfg.sites || [] }];
+    const key = (t, k) => (t.id ? `${t.id}.${k}` : k);
+    for (const t of topics) {
+      const card = el("section", "card");
+      card.append(el("h2", "", t.name + (t.year ? `（${t.year}）` : "")));
+      card.append(el("p", "muted", "公式の資料を PDF・Word（.docx）・テキストで上げると、中身を文章にして表示します。ページ番号が答えの出典になるので、PDF は「（P.1）」などの区切りが残っているか確かめてから登録してください。"));
+      for (const [slot, label] of SLOTS) {
+        const d = (t.docs || []).find((x) => x.slot === slot) || {};
+        card.append(docSection(key(t, slot), label, d.name, (d.files || []).length > 0));
+      }
+      for (const n of [1, 2]) card.append(siteSection(key(t, `site${n}`), `公式サイト${n === 1 ? "①" : "②"}`, (t.sites || [])[n - 1] || ""));
+      app.append(card);
+    }
+    app.append(qaSection(topics));
+  }
+
+  // ---- 公式の資料（本文） ----
+  function docSection(kind, label, name, hasFile) {
+    const sec = el("div");
+    sec.innerHTML = `<h3></h3><div class="cur muted"></div>
+      <div class="row"><label class="file">ファイルを選ぶ<input type="file" accept=".pdf,.docx,.txt,.md"></label></div>
+      <div class="edit" hidden><label>読み込んだ中身（ここで直してから登録できます）</label><textarea></textarea>
+      <div class="row"><button class="main put">登録する</button><button class="sub cancel">やめる</button></div></div>
+      <div class="msg"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
+    $("h3", sec).textContent = label;
+    if (name && name !== label) $("h3", sec).append(el("span", "tag", name));
+    const box = $(".msg", sec), edit = $(".edit", sec), input = $("input[type=file]", sec);
+    let pending = null;
+    async function refresh() {
+      try {
+        const rows = await history(kind), cur = rows[0];
+        $(".cur", sec).textContent = cur
+          ? `いまの版：${cur.file_name || "（名前なし）"}／${fmt(cur.created_at)}／${cur.body.length.toLocaleString()}字`
+          : hasFile ? "いまの版：最初に置いた版（このページからはまだ登録していません）" : "まだ登録されていません。";
+        histList(sec, rows, (r) => `${r.file_name || "（名前なし）"}　${r.body.length.toLocaleString()}字`, restore);
+      } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
+    }
+    async function restore(r) {
+      if (!confirm(`${fmt(r.created_at)} の版に戻します。よろしいですか？`)) return;
+      try { await put(kind, { body: r.body, file_name: `（戻した）${r.file_name}` }); say(box, "前の版に戻しました。遅くとも2分ほどで答えに使われます。", true); refresh(); }
+      catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
+    }
+    input.onchange = async () => {
+      const f = input.files[0]; input.value = "";
+      if (!f) return;
+      say(box, "読み込んでいます…");
+      try {
+        const text = (await readText(f)).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        if (!text) throw new Error("文字を取り出せませんでした。画像だけの PDF（スキャンしたもの）は読めません。");
+        $("textarea", sec).value = text; pending = { file_name: f.name }; edit.hidden = false;
+        say(box, `${text.length.toLocaleString()}字を読み込みました。確かめてから「登録する」を押してください。`);
+      } catch (e) { say(box, e.message || String(e), false); }
+    };
+    $(".cancel", sec).onclick = () => { pending = null; edit.hidden = true; box.textContent = ""; };
+    $(".put", sec).onclick = async () => {
+      if (!pending) return;
+      const body = $("textarea", sec).value.trim();
+      if (!body) return say(box, "中身が空です。", false);
+      $(".put", sec).disabled = true;
+      try { await put(kind, { body, file_name: pending.file_name }); pending = null; edit.hidden = true; say(box, `${label}を登録しました。遅くとも2分ほどで答えに使われます。`, true); refresh(); }
+      catch (e) { say(box, "登録できませんでした：" + (e.message || e), false); }
+      finally { $(".put", sec).disabled = false; }
+    };
+    refresh();
+    return sec;
+  }
+
+  // ---- 公式サイト（URL） ----
+  function siteSection(kind, label, first) {
+    const sec = el("div");
+    sec.innerHTML = `<h3></h3><p class="muted">補助金のページの URL（https:// から）を入れてください。チャットボットがそのページを読み、本文を答えに使います（1時間ごとに読み直します）。空にして登録すると使わなくなります。</p>
+      <div class="cur muted"></div><div class="row"><input type="url" placeholder="https://"><button class="main put">登録する</button></div>
+      <div class="msg"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
+    $("h3", sec).textContent = label;
+    const box = $(".msg", sec), input = $("input", sec);
+    async function refresh() {
+      try {
+        const rows = await history(kind), cur = rows[0];
+        const url = cur ? cur.body : first;
+        input.value = url;
+        $(".cur", sec).textContent = cur ? `いまの版：${cur.body || "（使わない）"}／${fmt(cur.created_at)}` : first ? "いまの版：最初に置いた URL" : "まだ登録されていません。";
+        histList(sec, rows, (r) => r.body || "（使わない）", async (r) => {
+          try { await put(kind, { body: r.body, file_name: "（戻した）" }); say(box, "前の版に戻しました。", true); refresh(); }
+          catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
+        });
+      } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
+    }
+    $(".put", sec).onclick = async () => {
+      const url = input.value.trim();
+      if (url && !/^https:\/\/[^\s]+$/.test(url)) return say(box, "https:// から始まる URL を入れてください。", false);
+      try { await put(kind, { body: url, file_name: "" }); say(box, url ? `${label}を登録しました。` : `${label}を使わないようにしました。`, true); refresh(); }
+      catch (e) { say(box, "登録できませんでした：" + (e.message || e), false); }
+    };
+    refresh();
+    return sec;
+  }
+
+  // ---- Q&A（管理者が足せるのは Q&A の形だけ） ----
+  function qaSection(topics) {
+    const multi = topics.length > 1;
+    const sec = el("section", "card");
+    sec.innerHTML = `<h2>Q&amp;A</h2>
+      <p class="muted">公式の資料に書いていない取り扱いや、よくある質問を、質問と答えの形で登録します。<br>
+      「公開」に印を付けたものは、AI につながらないときの「よくある質問」として画面にもそのまま出ます。印のないものは AI の答えにだけ使い、画面には出しません。<br>
+      個人名・会社名・電話番号などは入れないでください。</p>
+      <div class="filter"></div>
+      <div class="wrap"><table class="qa"><thead><tr><th>質問</th><th>答え</th><th>出典</th>${multi ? "<th>補助金</th>" : ""}<th>公開</th><th></th></tr></thead><tbody></tbody></table></div>
+      <div class="row"><button class="sub add">1問足す</button></div>
+      <div class="row"><button class="main put">登録する</button><button class="sub undo">登録前に戻す</button>
+      <label class="file">Excel・CSV から読み込む<input type="file" accept=".xlsx,.xls,.csv"></label><button class="sub export">Excel で書き出す</button></div>
+      <div class="msg"></div><div class="cur muted"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
+    const tb = $("tbody", sec), box = $(".msg", sec);
+    let saved = [];
+    const flt = $(".filter", sec);
+    let only = "";
+    if (multi) {
+      flt.append(el("span", "muted", "表示："));
+      for (const [v, n] of [["", "すべて"], ...topics.map((t) => [t.id, t.short]), ["-", "共通"]]) {
+        const b = el("button", "sub", n); b.onclick = () => { only = v; for (const x of flt.querySelectorAll("button")) x.style.fontWeight = x === b ? "700" : ""; draw(); };
+        if (!v) b.style.fontWeight = "700";
+        flt.append(b);
+      }
+    }
+    let list = [];
+    function row(x) {
+      const tr = el("tr");
+      const ta = (v, k, ph) => { const t = el("textarea"); t.value = v || ""; t.placeholder = ph; t.oninput = () => { x[k] = t.value; }; return t; };
+      const td = (node, cls) => { const c = el("td", cls); c.append(node); return c; };
+      tr.append(td(ta(x.q, "q", "質問")), td(ta(x.a, "a", "答え")));
+      const src = el("input"); src.type = "text"; src.value = x.src || ""; src.placeholder = "例：募集要項 P.4"; src.oninput = () => { x.src = src.value; };
+      tr.append(td(src));
+      if (multi) {
+        const s = el("select"); s.append(new Option("共通", ""));
+        for (const t of topics) s.append(new Option(t.short, t.id));
+        s.value = x.t || ""; s.onchange = () => { x.t = s.value; };
+        tr.append(td(s));
+      }
+      const cb = el("input"); cb.type = "checkbox"; cb.checked = x.pub !== false; cb.onchange = () => { x.pub = cb.checked; };
+      tr.append(td(cb, "c"));
+      const del = el("button", "del", "消す"); del.onclick = () => { list.splice(list.indexOf(x), 1); draw(); };
+      tr.append(td(del));
+      return tr;
+    }
+    function draw() {
+      tb.replaceChildren();
+      for (const x of list) if (!only || (only === "-" ? !x.t : x.t === only)) tb.append(row(x));
+    }
+    const clean = (l) => l.map((x) => ({ q: (x.q || "").trim(), a: (x.a || "").trim(), src: (x.src || "").trim(), k: (x.k || "").trim(), t: x.t || "", pub: x.pub !== false })).filter((x) => x.q && x.a);
+    async function refresh() {
+      try {
+        const rows = await history("qa"), cur = rows[0];
+        saved = cur ? cur.faq : (cfg.faq || []).map((x) => ({ ...x, pub: true }));
+        list = saved.map((x) => ({ ...x })); draw();
+        $(".cur", sec).textContent = cur ? `いまの版：${fmt(cur.created_at)}／${cur.created_by}／${cur.faq.length}問` : `いまの版：最初に置いた版（${saved.length}問。このページからはまだ登録していません）`;
+        histList(sec, rows, (r) => `${r.faq.length}問`, async (r) => {
+          if (!confirm(`${fmt(r.created_at)} の版に戻します。よろしいですか？`)) return;
+          try { await put("qa", { faq: r.faq, file_name: "（戻した）" }); say(box, "前の版に戻しました。", true); refresh(); }
+          catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
+        });
+      } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
+    }
+    $(".add", sec).onclick = () => { const x = { q: "", a: "", src: "", t: only && only !== "-" ? only : "", pub: false }; list.push(x); draw(); tb.lastChild && $("textarea", tb.lastChild).focus(); };
+    $(".undo", sec).onclick = () => { list = saved.map((x) => ({ ...x })); draw(); say(box, "登録前の内容に戻しました。"); };
+    $(".put", sec).onclick = async () => {
+      const faq = clean(list);
+      if (!faq.length) return say(box, "質問と答えがそろった Q&A がありません。", false);
+      const drop = list.length - faq.length;
+      if (!confirm(`${faq.length}問を登録します。` + (drop ? `（質問か答えが空の ${drop}問は入れません）` : "") + "よろしいですか？")) return;
+      $(".put", sec).disabled = true;
+      try { await put("qa", { faq, file_name: "" }); say(box, `${faq.length}問を登録しました。遅くとも2分ほどで答えに使われます。`, true); refresh(); }
+      catch (e) { say(box, "登録できませんでした：" + (e.message || e), false); }
+      finally { $(".put", sec).disabled = false; }
+    };
+    $("input[type=file]", sec).onchange = async (ev) => {
+      const f = ev.target.files[0]; ev.target.value = "";
+      if (!f) return;
+      try {
+        const got = await readQa(f, topics);
+        if (!got.length) throw new Error("「質問」と「答え」の列が見つかりませんでした。1行目を見出しにしてください。");
+        list = got; draw();
+        say(box, `${got.length}問を読み込みました。確かめてから「登録する」を押してください（まだ登録していません）。`);
+      } catch (e) { say(box, e.message || String(e), false); }
+    };
+    $(".export", sec).onclick = () => {
+      const name = (id) => (topics.find((t) => t.id === id) || {}).short || "共通";
+      const ws = XLSX.utils.json_to_sheet(clean(list).map((x) => ({ 質問: x.q, 答え: x.a, 出典: x.src, ...(multi ? { 補助金: name(x.t) } : {}), 公開: x.pub ? "公開" : "", キーワード: x.k })),
+        { header: ["質問", "答え", "出典", ...(multi ? ["補助金"] : []), "公開", "キーワード"] });
+      ws["!cols"] = [{ wch: 30 }, { wch: 70 }, { wch: 16 }, ...(multi ? [{ wch: 14 }] : []), { wch: 6 }, { wch: 30 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Q&A");
+      XLSX.writeFile(wb, "qa.xlsx");
+    };
+    refresh();
+    return sec;
+  }
+
+  // ---- ファイルを文章にする（ブラウザの中で行う。どこにも送らない） ----
+  async function readText(f) {
+    const ext = f.name.toLowerCase().split(".").pop();
+    if (ext === "txt" || ext === "md") return await f.text();
+    if (ext === "docx") return (await mammoth.extractRawText({ arrayBuffer: await f.arrayBuffer() })).value;
+    if (ext === "pdf") {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
+      const pages = [];
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const c = await (await pdf.getPage(i)).getTextContent();
+        let line = "", out = [], lastY = null;
+        for (const it of c.items) {
+          const y = Math.round(it.transform[5]);
+          if (lastY !== null && Math.abs(y - lastY) > 2) { out.push(line); line = ""; }
+          line += it.str; lastY = y;
+        }
+        out.push(line);
+        pages.push(`（P.${i}）\n` + out.map((s) => s.trimEnd()).filter(Boolean).join("\n"));
+      }
+      return pages.join("\n\n");
+    }
+    throw new Error("この形式のファイルは読めません（PDF・Word（.docx）・テキストのどれかにしてください）。");
+  }
+  async function readQa(f, topics) {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+    const pick = (r, names) => { for (const k of Object.keys(r)) if (names.some((n) => k.replace(/\s/g, "").toLowerCase() === n)) return String(r[k]).trim(); return ""; };
+    const topicOf = (v) => { const t = topics.find((x) => v && (x.id === v || x.short === v || x.name === v)); return t ? t.id : ""; };
+    return rows.map((r) => {
+      const pub = pick(r, ["公開", "pub", "public"]);
+      return {
+        q: pick(r, ["質問", "q", "question", "問い"]),
+        a: pick(r, ["答え", "回答", "a", "answer"]),
+        src: pick(r, ["出典", "根拠", "src", "source"]),
+        k: pick(r, ["キーワード", "keywords", "k"]),
+        t: topicOf(pick(r, ["補助金", "事業", "助成金", "t"])),
+        pub: /^(公開|はい|yes|true|1|○|〇)$/i.test(pub),
+      };
+    }).filter((x) => x.q && x.a);
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
