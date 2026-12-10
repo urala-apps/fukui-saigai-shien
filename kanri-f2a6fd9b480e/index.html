@@ -40,6 +40,8 @@ details{margin-top:6px}
 summary{cursor:pointer;color:var(--muted);font-size:.85rem}
 .hist li{margin:4px 0;font-size:.85rem}
 .hist button{margin-left:8px;padding:1px 10px;font-size:.78rem}
+.hist textarea.view{display:block;width:100%;min-height:220px;margin:6px 0 10px;font-size:.82rem;background:var(--bg)}
+.hist textarea.view[hidden]{display:none}
 /* Q&A の表 */
 .qa{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:8px}
 .qa th,.qa td{border-bottom:1px solid var(--line);padding:6px;vertical-align:top;text-align:left}
@@ -131,14 +133,24 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     const { error } = await sb.from("chat_docs").insert({ bot: BOT, kind, created_by: me, ...row });
     if (error) throw error;
   }
-  function histList(sec, rows, label, restore) {
+  // これまでの版。first は設定ファイルに最初に置いた版（このページから登録する前の版）、view は中身を見るときの文
+  function histList(sec, rows, label, restore, first, view) {
     const ul = $(".hist", sec); ul.replaceChildren();
-    rows.forEach((r, i) => {
-      const li = el("li", "", `${fmt(r.created_at)}　${label(r)}　${r.created_by}`);
-      if (i === 0) li.append(el("span", "", "（いまの版）"));
+    const add = (text, r, isCur) => {
+      const li = el("li", "", text);
+      if (isCur) li.append(el("span", "", "（いまの版）"));
       else { const b = el("button", "sub", "この版に戻す"); b.onclick = () => restore(r); li.append(b); }
+      const body = view ? view(r) : "";
+      if (body) {
+        const b = el("button", "sub", "中身を見る"), ta = el("textarea", "view"); ta.readOnly = true; ta.hidden = true; ta.value = body;
+        b.onclick = () => { ta.hidden = !ta.hidden; b.textContent = ta.hidden ? "中身を見る" : "閉じる"; };
+        li.append(b, ta);
+      }
       ul.append(li);
-    });
+    };
+    rows.forEach((r, i) => add(`${fmt(r.created_at)}　${label(r)}　${r.created_by}`, r, i === 0));
+    if (first) add(`最初に置いた版　${first.text}`, first.row, rows.length === 0);
+    if (!ul.children.length) ul.append(el("li", "muted", "まだありません。"));
   }
 
   function build() {
@@ -162,7 +174,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
       card.append(el("p", "muted", "公式の資料を PDF・Word（.docx）・テキストで上げると、中身を文章にして表示します。ページ番号が答えの出典になるので、PDF は「（P.1）」などの区切りが残っているか確かめてから登録してください。"));
       for (const [slot, label] of SLOTS) {
         const d = (t.docs || []).find((x) => x.slot === slot) || {};
-        card.append(docSection(key(t, slot), label, d.name, (d.files || []).length > 0));
+        card.append(docSection(key(t, slot), label, d.name, d.files || []));
       }
       for (const n of [1, 2]) card.append(siteSection(key(t, `site${n}`), `公式サイト${n === 1 ? "①" : "②"}`, (t.sites || [])[n - 1] || ""));
       panes[name] = el("div", "pane"); panes[name].append(card);
@@ -181,7 +193,16 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
   }
 
   // ---- 公式の資料（本文） ----
-  function docSection(kind, label, name, hasFile) {
+  function docSection(kind, label, name, files) {
+    const hasFile = files.length > 0;
+    let firstBody = null;
+    const loadFirst = async () => {
+      if (firstBody === null) {
+        firstBody = "";
+        for (const f of files) { const r = await fetch(`../bots/${f}`, { cache: "no-cache" }); if (r.ok) firstBody += (firstBody ? "\n\n" : "") + await r.text(); }
+      }
+      return firstBody;
+    };
     const sec = el("div");
     sec.innerHTML = `<h3></h3><div class="cur muted"></div>
       <div class="row"><label class="file">ファイルを選ぶ<input type="file" accept=".pdf,.docx,.txt,.md"></label></div>
@@ -195,14 +216,16 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     async function refresh() {
       try {
         const rows = await history(kind), cur = rows[0];
+        const fb = hasFile ? await loadFirst() : "";
+        const first = fb ? { text: `${files.join("・")}　${fb.length.toLocaleString()}字`, row: { body: fb, file_name: files.join("・") } } : null;
         $(".cur", sec).textContent = cur
           ? `いまの版：${cur.file_name || "（名前なし）"}／${fmt(cur.created_at)}／${cur.body.length.toLocaleString()}字`
-          : hasFile ? "いまの版：最初に置いた版（このページからはまだ登録していません）" : "まだ登録されていません。";
-        histList(sec, rows, (r) => `${r.file_name || "（名前なし）"}　${r.body.length.toLocaleString()}字`, restore);
+          : fb ? `いまの版：最初に置いた版（${fb.length.toLocaleString()}字。このページからはまだ登録していません）` : "まだ登録されていません。";
+        histList(sec, rows, (r) => `${r.file_name || "（名前なし）"}　${r.body.length.toLocaleString()}字`, restore, first, (r) => r.body);
       } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
     }
     async function restore(r) {
-      if (!confirm(`${fmt(r.created_at)} の版に戻します。よろしいですか？`)) return;
+      if (!confirm(`${r.created_at ? fmt(r.created_at) + " の版" : "最初に置いた版"}に戻します。よろしいですか？`)) return;
       try { await put(kind, { body: r.body, file_name: `（戻した）${r.file_name}` }); say(box, "前の版に戻しました。遅くとも2分ほどで答えに使われます。", true); refresh(); }
       catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
     }
@@ -246,9 +269,10 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         input.value = url;
         $(".cur", sec).textContent = cur ? `いまの版：${cur.body || "（使わない）"}／${fmt(cur.created_at)}` : first ? "いまの版：最初に置いた URL" : "まだ登録されていません。";
         histList(sec, rows, (r) => r.body || "（使わない）", async (r) => {
+          if (!confirm(`${r.created_at ? fmt(r.created_at) + " の版" : "最初に置いた版"}に戻します。よろしいですか？`)) return;
           try { await put(kind, { body: r.body, file_name: "（戻した）" }); say(box, "前の版に戻しました。", true); refresh(); }
           catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
-        });
+        }, first ? { text: first, row: { body: first } } : null);
       } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
     }
     $(".put", sec).onclick = async () => {
@@ -321,11 +345,13 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         saved = cur ? cur.faq : (cfg.faq || []).map((x) => ({ ...x, pub: true }));
         list = saved.map((x) => ({ ...x })); draw();
         $(".cur", sec).textContent = cur ? `いまの版：${fmt(cur.created_at)}／${cur.created_by}／${cur.faq.length}問` : `いまの版：最初に置いた版（${saved.length}問。このページからはまだ登録していません）`;
+        const firstFaq = (cfg.faq || []).map((x) => ({ ...x, pub: true }));
+        const show = (faq) => faq.map((x) => `Q. ${x.q}\nA. ${x.a}${x.src ? `（${x.src}）` : ""}${x.pub === false ? "　［非公開］" : ""}`).join("\n\n");
         histList(sec, rows, (r) => `${r.faq.length}問`, async (r) => {
-          if (!confirm(`${fmt(r.created_at)} の版に戻します。よろしいですか？`)) return;
+          if (!confirm(`${r.created_at ? fmt(r.created_at) + " の版" : "最初に置いた版"}に戻します。よろしいですか？`)) return;
           try { await put("qa", { faq: r.faq, file_name: "（戻した）" }); say(box, "前の版に戻しました。", true); refresh(); }
           catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
-        });
+        }, firstFaq.length ? { text: `${firstFaq.length}問`, row: { faq: firstFaq } } : null, (r) => show(r.faq));
       } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
     }
     $(".add", sec).onclick = () => { const x = { q: "", a: "", src: "", t: only && only !== "-" ? only : "", pub: false }; list.push(x); draw(); tb.lastChild && $("textarea", tb.lastChild).focus(); };
