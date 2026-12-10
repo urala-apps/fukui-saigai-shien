@@ -16,6 +16,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans",
 .bar button{background:transparent;color:inherit;border:1.5px solid currentColor;border-radius:8px;padding:4px 12px;font:inherit;cursor:pointer}
 main{max-width:960px;margin:0 auto;padding:20px 16px 80px}
 .lead{background:var(--warn-bg);border:1.5px solid var(--warn-line);color:var(--warn-ink);border-radius:10px;padding:8px 12px;font-size:.88rem;margin-bottom:16px}
+.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin:0 0 18px;position:sticky;top:0;background:var(--bg);z-index:5;padding-top:6px}
+.tabs button{font:inherit;font-weight:700;padding:9px 20px;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;background:transparent;color:var(--muted);cursor:pointer}
+.tabs button[aria-selected=true]{color:var(--main);border-bottom-color:var(--main)}
+.pane[hidden]{display:none}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:18px}
 h2{font-size:1.15rem;margin:0 0 4px}
 h3{font-size:1rem;margin:18px 0 2px;padding-top:14px;border-top:1px solid var(--line)}
@@ -142,6 +146,20 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     // 補助金が1つのボットは、設定の docs・sites をそのまま使う（種類の名前に補助金の印を付けない）
     const topics = cfg.topics || [{ id: "", name: cfg.name, short: "", year: cfg.year, docs: cfg.docs || [], sites: cfg.sites || [] }];
     const key = (t, k) => (t.id ? `${t.id}.${k}` : k);
+    // 「公式資料」と「Q&A」をタブで切り替える（選んだタブはこのブラウザで覚えておく）
+    const tabs = el("div", "tabs"); tabs.setAttribute("role", "tablist");
+    const docsPane = el("div", "pane"), qaPane = el("div", "pane");
+    const panes = { docs: docsPane, qa: qaPane };
+    const show = (name) => {
+      for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== name;
+      for (const b of tabs.children) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+      try { localStorage.setItem(`kanri-tab-${BOT}`, name); } catch {}
+    };
+    for (const [name, label] of [["docs", "公式資料"], ["qa", "Q&A"]]) {
+      const b = el("button", "", label); b.type = "button"; b.dataset.tab = name; b.setAttribute("role", "tab");
+      b.onclick = () => show(name); tabs.append(b);
+    }
+    app.append(tabs, docsPane, qaPane);
     for (const t of topics) {
       const card = el("section", "card");
       card.append(el("h2", "", t.name + (t.year ? `（${t.year}）` : "")));
@@ -151,9 +169,12 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         card.append(docSection(key(t, slot), label, d.name, (d.files || []).length > 0));
       }
       for (const n of [1, 2]) card.append(siteSection(key(t, `site${n}`), `公式サイト${n === 1 ? "①" : "②"}`, (t.sites || [])[n - 1] || ""));
-      app.append(card);
+      docsPane.append(card);
     }
-    app.append(qaSection(topics));
+    qaPane.append(qaSection(topics));
+    let first = "docs";
+    try { if (localStorage.getItem(`kanri-tab-${BOT}`) === "qa") first = "qa"; } catch {}
+    show(first);
   }
 
   // ---- 公式の資料（本文） ----

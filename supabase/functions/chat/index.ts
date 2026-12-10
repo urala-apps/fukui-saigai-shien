@@ -6,7 +6,7 @@
 //       site1 / site2 … 公式サイト①②（URL。ページを読みに行き、1時間おぼえておく）
 //       qa … Q&A（[{q, a, src, k, pub}]。pub が false のものは AI の答えにだけ使い、小窓の「よくある質問」には出さない）
 //     登録がない種類は、配信元のファイル（docs[].files）・bots/<bot>.json の FAQ を読む
-//   - 前の作りの「取り扱い」（chat_docs の toriatsukai、なければ chat_notes 表）は、Q&A に移すまでそのまま渡す。出どころは言わせない
+//   - 前の作りの「取り扱い」（chat_docs の toriatsukai、なければ chat_notes 表）は、非公開の Q&A がまだないときだけ渡す（2026-12-10 に Q&A へ移した）
 //   - GET ?bot=<id>&faq=1 で、いまの FAQ（公開の印がある Q&A）を返す（小窓が AI につながらないときの答えに使う）
 //   - 呼び出し元は設定の allowed_origins に書いたドメインだけ
 //   - お客さんごとの月の上限は chat_usage 表で数える（上限を超えたら FAQ に任せる）
@@ -93,9 +93,10 @@ async function load(id: string): Promise<Loaded | null> {
     const text = url ? await site(url) : "";
     if (text) docs.push(`<document name="公式サイト${n === 1 ? "①" : "②"}（${url}）">\n${text}\n</document>`);
   }
-  // 前の作りの「取り扱い」（文章）。Q&A に移すまでは、これまでどおり渡す。表になければ chat_notes 表。リポジトリには置かない
-  let noteBody = latest.toriatsukai?.body ?? "";
-  if (!noteBody) { const { data: note } = await db.from("chat_notes").select("body").eq("bot", id).maybeSingle(); noteBody = note?.body ?? ""; }
+  // 前の作りの「取り扱い」（文章）。非公開の Q&A に移したら渡さない（2026-12-10 に移した）。表になければ chat_notes 表。リポジトリには置かない
+  const moved = (latest.qa?.faq ?? []).some((f) => f.pub === false);
+  let noteBody = moved ? "" : latest.toriatsukai?.body ?? "";
+  if (!noteBody && !moved) { const { data: note } = await db.from("chat_notes").select("body").eq("bot", id).maybeSingle(); noteBody = note?.body ?? ""; }
   // Q&A：管理者ページで登録したもの（pub が false のものは AI の答えにだけ使う）。まだなければ設定ファイルの FAQ（すべて公開）
   const qaList: Faq[] = latest.qa?.faq.length ? latest.qa.faq : (bot.faq ?? []).map((f) => ({ ...f, pub: true }));
   const faqList: Faq[] = qaList.filter((f) => f.pub !== false).map(({ q, a, src, k }) => ({ q, a, src: src ?? "", k }));
@@ -131,11 +132,7 @@ async function load(id: string): Promise<Loaded | null> {
 ${faq}
 </faq>
 
-<document name="取り扱い">
-${noteBody}
-</document>
-
-${docs.join("\n\n")}`;
+${noteBody ? `<document name="取り扱い">\n${noteBody}\n</document>\n\n` : ""}${docs.join("\n\n")}`;
   const v = { bot, system, faq: faqList, at: Date.now() };
   cache.set(id, v);
   return v;
