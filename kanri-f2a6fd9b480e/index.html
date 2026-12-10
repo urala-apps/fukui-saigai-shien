@@ -33,6 +33,9 @@ button:disabled{opacity:.5;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
 .file{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--main);border-radius:12px;padding:6px 14px;cursor:pointer;font-weight:700;color:var(--main);font-size:.92rem}
 .file input{position:absolute;width:1px;height:1px;opacity:0}
+.drop{border-radius:12px;transition:background .15s}
+.drop.over{background:var(--bg);outline:2px dashed var(--main);outline-offset:4px}
+.drop .hint{font-size:.85rem;color:var(--muted)}
 textarea{width:100%;min-height:220px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .msg{margin-top:6px;font-weight:700;font-size:.9rem}
 .msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
@@ -153,6 +156,8 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     if (!ul.children.length) ul.append(el("li", "muted", "まだありません。"));
   }
 
+  for (const ev of ["dragover", "drop"]) window.addEventListener(ev, (e) => e.preventDefault());
+
   function build() {
     const app = $("#app");
     // 補助金が1つのボットは、設定の docs・sites をそのまま使う（種類の名前に補助金の印を付けない）
@@ -205,7 +210,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     };
     const sec = el("div");
     sec.innerHTML = `<h3></h3><div class="cur muted"></div>
-      <div class="row"><label class="file">ファイルを選ぶ<input type="file" accept=".pdf,.docx,.txt,.md"></label></div>
+      <div class="row drop"><label class="file">ファイルを選ぶ<input type="file" accept=".pdf,.docx,.txt,.md" multiple></label><span class="hint">ここにドラッグしても入れられます（複数まとめて可）</span></div>
       <div class="edit" hidden><label>読み込んだ中身（ここで直してから登録できます）</label><textarea></textarea>
       <div class="row"><button class="main put">登録する</button><button class="sub cancel">やめる</button></div></div>
       <div class="msg"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
@@ -229,17 +234,28 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
       try { await put(kind, { body: r.body, file_name: `（戻した）${r.file_name}` }); say(box, "前の版に戻しました。遅くとも2分ほどで答えに使われます。", true); refresh(); }
       catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
     }
-    input.onchange = async () => {
-      const f = input.files[0]; input.value = "";
-      if (!f) return;
+    // 選んだ・ドラッグしたファイルを順に読む。2つ以上なら「＝＝＝ ファイル名 ＝＝＝」の見出しを付けて1つの文章にする
+    async function load(files) {
+      files = [...files].filter((f) => /\.(pdf|docx|txt|md)$/i.test(f.name));
+      if (!files.length) return say(box, "PDF・Word（.docx）・テキストのファイルを入れてください。", false);
       say(box, "読み込んでいます…");
       try {
-        const text = (await readText(f)).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-        if (!text) throw new Error("文字を取り出せませんでした。画像だけの PDF（スキャンしたもの）は読めません。");
-        $("textarea", sec).value = text; pending = { file_name: f.name }; edit.hidden = false;
-        say(box, `${text.length.toLocaleString()}字を読み込みました。確かめてから「登録する」を押してください。`);
+        const parts = [];
+        for (const f of files) {
+          const text = (await readText(f)).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+          if (!text) throw new Error(`${f.name} から文字を取り出せませんでした。画像だけの PDF（スキャンしたもの）は読めません。`);
+          parts.push(files.length > 1 ? `＝＝＝ ${f.name} ＝＝＝\n${text}` : text);
+        }
+        const text = parts.join("\n\n");
+        $("textarea", sec).value = text; pending = { file_name: files.map((f) => f.name).join("・") }; edit.hidden = false;
+        say(box, `${files.length > 1 ? `${files.length}つのファイル、` : ""}${text.length.toLocaleString()}字を読み込みました。確かめてから「登録する」を押してください。`);
       } catch (e) { say(box, e.message || String(e), false); }
-    };
+    }
+    input.onchange = () => { const fs = [...input.files]; input.value = ""; if (fs.length) load(fs); };
+    const zone = $(".drop", sec);
+    zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+    zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); load(e.dataTransfer.files); });
     $(".cancel", sec).onclick = () => { pending = null; edit.hidden = true; box.textContent = ""; };
     $(".put", sec).onclick = async () => {
       if (!pending) return;
