@@ -44,6 +44,7 @@ button:disabled{opacity:.5;cursor:default}
 .docs textarea.view{display:block;width:100%;min-height:220px;margin-top:8px;font-size:.82rem}
 .docs textarea.view[hidden]{display:none}
 button.danger{color:var(--err);border-color:var(--err)}
+.busy .drop,.busy .dtop button{opacity:.5;pointer-events:none}
 textarea{width:100%;min-height:220px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .msg{margin-top:6px;font-weight:700;font-size:.9rem}
 .msg.ok{color:var(--ok)}.msg.err{color:var(--err)}
@@ -135,7 +136,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
 
   // ---- 表の読み書き（足すだけ。前の版は残る） ----
   async function history(kind) {
-    const { data, error } = await sb.from("chat_docs").select("id, body, faq, file_name, created_by, created_at")
+    const { data, error } = await sb.from("chat_docs").select("id, body, faq, files, file_name, created_by, created_at")
       .eq("bot", BOT).eq("kind", kind).order("id", { ascending: false }).limit(10);
     if (error) throw error;
     return data || [];
@@ -184,7 +185,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
       const name = `docs-${t.id}`;
       const card = el("section", "card");
       card.append(el("h2", "", t.name + (t.year ? `（${t.year}）` : "")));
-      card.append(el("p", "muted", "枠ごとに、いま AI が読んでいる資料が並んでいます。資料ごとに「中身を見る」「差し替え」「外す」ができます。新しい資料は「＋ 資料を足す」を押すか、ファイルをドラッグして入れてください（PDF・Word（.docx）・テキスト）。ページ番号が答えの出典になるので、PDF は「（P.1）」などの区切りが残っているか確かめてから登録してください。"));
+      card.append(el("p", "muted", "枠ごとに、いま AI が読んでいる資料が並んでいます。資料ごとに「ダウンロード」（元のファイル）「中身を見る」「差し替え」「外す」ができます。新しい資料は「＋ 資料を足す」を押すか、ファイルをドラッグして入れると、そのまま登録されます（PDF・Word（.docx）・Excel（.xlsx）・テキスト）。画像だけの PDF（スキャンしたもの）は文字が読めないので登録できません。"));
       for (const [slot, label] of SLOTS) {
         const d = (t.docs || []).find((x) => x.slot === slot) || {};
         card.append(docSection(key(t, slot), label, d.name, d.files || []));
@@ -221,16 +222,31 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
   }
   const joinDocs = (list) => list.map((x) => `＝＝＝ ${x.name} ＝＝＝\n${x.text}`).join("\n\n");
 
+  // 元のファイルは非公開の置き場 chat-files に入れ、管理者だけがダウンロードできる
+  const TYPES = { pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", txt: "text/plain", md: "text/markdown" };
+  async function upload(kind, f) {
+    const ext = f.name.toLowerCase().split(".").pop();
+    const rnd = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const path = `${BOT}/${kind}/${Date.now()}-${rnd}.${ext}`;
+    const { error } = await sb.storage.from("chat-files").upload(path, f, { contentType: TYPES[ext] || "application/octet-stream" });
+    if (error) throw error;
+    return { file: f.name, path, size: f.size };
+  }
+  async function download(x) {
+    const { data, error } = await sb.storage.from("chat-files").createSignedUrl(x.path, 60, { download: x.file || true });
+    if (error) throw error;
+    location.href = data.signedUrl;
+  }
+  const baseName = (n) => n.replace(/\.[^.]+$/, "");
+
   function docSection(kind, label, name, files) {
     const sec = el("div");
     sec.innerHTML = `<h3></h3><div class="cur muted"></div><ul class="docs"></ul>
-      <div class="row drop"><label class="file">＋ 資料を足す<input type="file" accept=".pdf,.docx,.txt,.md" multiple></label><span class="hint">ここにドラッグしても足せます（複数まとめて可）</span></div>
-      <div class="edit" hidden><label class="elabel"></label><textarea></textarea>
-      <div class="row"><button class="main put">登録する</button><button class="sub cancel">やめる</button></div></div>
+      <div class="row drop"><label class="file">＋ 資料を足す<input type="file" accept=".pdf,.docx,.xlsx,.txt,.md" multiple></label><span class="hint">ここにドラッグしても足せます（複数まとめて可）</span></div>
       <div class="msg"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
     $("h3", sec).textContent = label;
-    const box = $(".msg", sec), edit = $(".edit", sec), input = $("input[type=file]", sec), ul = $(".docs", sec);
-    let docs = [], pending = null, firstDocs = null;
+    const box = $(".msg", sec), input = $("input[type=file]", sec), ul = $(".docs", sec);
+    let docs = [], fileList = [], replaceAt = null, firstDocs = null, busy = false;
     // 最初に置いた資料（設定ファイルの bots/ のファイル）
     async function loadFirst() {
       if (firstDocs === null) {
@@ -242,15 +258,18 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
       }
       return firstDocs;
     }
+    const fileOf = (n) => fileList.find((x) => x.name === n);
     function draw() {
       ul.replaceChildren();
       if (!docs.length) { ul.append(el("li", "muted", "まだ資料が入っていません。「＋ 資料を足す」から入れてください。")); return; }
       docs.forEach((d, i) => {
         const li = el("li"), top = el("div", "dtop");
         top.append(el("b", "", d.name), el("span", "muted", `${d.text.length.toLocaleString()}字`));
+        const f = fileOf(d.name);
+        if (f) { const dl = el("button", "sub", "ダウンロード"); dl.title = f.file; dl.onclick = () => download(f).catch((e) => say(box, "ダウンロードできませんでした：" + (e.message || e), false)); top.append(dl); }
         const ta = el("textarea", "view"); ta.readOnly = true; ta.hidden = true; ta.value = d.text;
         const v = el("button", "sub", "中身を見る"); v.onclick = () => { ta.hidden = !ta.hidden; v.textContent = ta.hidden ? "中身を見る" : "閉じる"; };
-        const r = el("button", "sub", "差し替え"); r.onclick = () => { pending = { mode: "replace", i }; input.click(); };
+        const r = el("button", "sub", "差し替え"); r.onclick = () => { replaceAt = i; input.click(); };
         const x = el("button", "sub danger", "外す"); x.onclick = () => drop(i);
         top.append(v, r, x); li.append(top, ta); ul.append(li);
       });
@@ -260,66 +279,59 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         const rows = await history(kind), cur = rows[0];
         const fd = files.length ? await loadFirst() : [];
         docs = cur ? parseDocs(cur.body, cur.file_name || name || label) : fd.map((x) => ({ ...x }));
-        $(".cur", sec).textContent = cur ? `最後の更新：${fmt(cur.created_at)}（${cur.created_by}）` : fd.length ? "最初に置いた資料です（このページからはまだ更新していません）。" : "";
+        fileList = cur?.files || [];
+        $(".cur", sec).textContent = cur ? `最後の更新：${fmt(cur.created_at)}（${cur.created_by}）` : fd.length ? "最初に置いた資料です（このページからはまだ更新していません。元のファイルはありません）。" : "";
         draw();
-        const first = fd.length ? { text: `${fd.map((x) => x.name).join("・")}　${joinDocs(fd).length.toLocaleString()}字`, row: { body: joinDocs(fd), file_name: fd.map((x) => x.name).join("・") } } : null;
+        const first = fd.length ? { text: `${fd.map((x) => x.name).join("・")}　${joinDocs(fd).length.toLocaleString()}字`, row: { body: joinDocs(fd), file_name: fd.map((x) => x.name).join("・"), files: null } } : null;
         histList(sec, rows, (r) => `${r.file_name || "（名前なし）"}　${r.body.length.toLocaleString()}字`, restore, first, (r) => r.body);
       } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
     }
-    async function save(list, done) {
-      await put(kind, { body: joinDocs(list), file_name: list.map((x) => x.name).join("・") });
+    // 本文と、残っている資料の元のファイルをいっしょに登録する
+    async function save(list, extra, done) {
+      const keep = [...fileList.filter((f) => list.some((d) => d.name === f.name) && !extra.some((e) => e.name === f.name)), ...extra];
+      await put(kind, { body: joinDocs(list), file_name: list.map((x) => x.name).join("・"), files: keep.length ? keep : null });
       say(box, `${done}遅くとも2分ほどで答えに使われます。`, true); refresh();
     }
     async function drop(i) {
       if (docs.length === 1) return say(box, "最後の1つは外せません。入れ替えるときは「差し替え」を使ってください。", false);
       if (!confirm(`「${docs[i].name}」を外します。外した資料は AI の答えに使われなくなります（「これまでの版」から戻せます）。よろしいですか？`)) return;
-      try { const name = docs[i].name; await save(docs.filter((_, k) => k !== i), `「${name}」を外しました。`); }
+      try { const n = docs[i].name; await save(docs.filter((_, k) => k !== i), [], `「${n}」を外しました。`); }
       catch (e) { say(box, "外せませんでした：" + (e.message || e), false); }
     }
     async function restore(r) {
       if (!confirm(`${r.created_at ? fmt(r.created_at) + " の版" : "最初に置いた版"}に戻します。よろしいですか？`)) return;
-      try { await put(kind, { body: r.body, file_name: `（戻した）${r.file_name}` }); say(box, "前の版に戻しました。遅くとも2分ほどで答えに使われます。", true); refresh(); }
+      try { await put(kind, { body: r.body, file_name: `（戻した）${r.file_name}`, files: r.files || null }); say(box, "前の版に戻しました。遅くとも2分ほどで答えに使われます。", true); refresh(); }
       catch (e) { say(box, "戻せませんでした：" + (e.message || e), false); }
     }
-    // 選んだ・ドラッグしたファイルを順に読む。資料ごとに「＝＝＝ ファイル名 ＝＝＝」の見出しを付ける
-    async function load(fs) {
-      fs = [...fs].filter((f) => /\.(pdf|docx|txt|md)$/i.test(f.name));
-      if (!fs.length) { pending = null; return say(box, "PDF・Word（.docx）・テキストのファイルを入れてください。", false); }
-      if (!pending) pending = { mode: "add" };
-      say(box, "読み込んでいます…");
+    // 選んだ・ドラッグしたファイルを読み、元のファイルを置き場に入れて、そのまま登録する
+    async function load(fs, at) {
+      fs = [...fs].filter((f) => /\.(pdf|docx|xlsx|txt|md)$/i.test(f.name));
+      if (!fs.length) return say(box, "PDF・Word（.docx）・Excel（.xlsx）・テキストのファイルを入れてください。", false);
+      if (busy) return;
+      busy = true; sec.classList.add("busy");
       try {
-        const parts = [];
-        for (const f of fs) {
+        const add = [], extra = [];
+        for (const [k, f] of fs.entries()) {
+          say(box, `読み込んでいます…（${k + 1}/${fs.length}）${f.name}`);
           const text = (await readText(f)).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
           if (!text) throw new Error(`${f.name} から文字を取り出せませんでした。画像だけの PDF（スキャンしたもの）は読めません。`);
-          parts.push(`＝＝＝ ${f.name} ＝＝＝\n${text}`);
+          let n = baseName(f.name);
+          while (add.some((x) => x.name === n) || docs.some((x, j) => x.name === n && j !== at)) n += "（2）";
+          add.push({ name: n, text });
+          extra.push({ name: n, ...(await upload(kind, f)) });
         }
-        $("textarea", edit).value = parts.join("\n\n");
-        $(".elabel", edit).textContent = pending.mode === "replace"
-          ? `「${docs[pending.i].name}」と差し替える中身（ここで直してから登録できます）`
-          : "足す資料の中身（ここで直してから登録できます）";
-        edit.hidden = false;
-        say(box, `${fs.length > 1 ? `${fs.length}つのファイル、` : ""}読み込みました。中身を確かめてから「登録する」を押してください。`);
-      } catch (e) { pending = null; say(box, e.message || String(e), false); }
+        const list = docs.slice();
+        const done = at != null ? `「${docs[at].name}」を差し替えました。` : `${add.map((x) => `「${x.name}」`).join("")}を足しました。`;
+        if (at != null) list.splice(at, 1, ...add); else list.push(...add);
+        await save(list, extra, done);
+      } catch (e) { say(box, "登録できませんでした：" + (e.message || e), false); }
+      finally { busy = false; sec.classList.remove("busy"); }
     }
-    input.onchange = () => { const fs = [...input.files]; input.value = ""; if (fs.length) load(fs); else pending = null; };
+    input.onchange = () => { const fs = [...input.files], at = replaceAt; input.value = ""; replaceAt = null; if (fs.length) load(at != null ? fs.slice(0, 1) : fs, at); };
     const zone = $(".drop", sec);
     zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
     zone.addEventListener("dragleave", () => zone.classList.remove("over"));
-    zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); pending = { mode: "add" }; load(e.dataTransfer.files); });
-    $(".cancel", sec).onclick = () => { pending = null; edit.hidden = true; box.textContent = ""; };
-    $(".put", sec).onclick = async () => {
-      if (!pending) return;
-      const add = parseDocs($("textarea", edit).value, "追加した資料");
-      if (!add.length) return say(box, "中身が空です。", false);
-      const list = docs.slice();
-      const done = pending.mode === "replace" ? `「${docs[pending.i].name}」を差し替えました。` : `${add.map((x) => `「${x.name}」`).join("")}を足しました。`;
-      if (pending.mode === "replace") list.splice(pending.i, 1, ...add); else list.push(...add);
-      $(".put", sec).disabled = true;
-      try { await save(list, done); pending = null; edit.hidden = true; }
-      catch (e) { say(box, "登録できませんでした：" + (e.message || e), false); }
-      finally { $(".put", sec).disabled = false; }
-    };
+    zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); load(e.dataTransfer.files, null); });
     refresh();
     return sec;
   }
@@ -480,7 +492,15 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
       }
       return pages.join("\n\n");
     }
-    throw new Error("この形式のファイルは読めません（PDF・Word（.docx）・テキストのどれかにしてください）。");
+    if (ext === "xlsx") {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+      return wb.SheetNames.map((n) => {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, blankrows: false, defval: "" })
+          .map((r) => r.map((c) => String(c).trim()).filter(Boolean).join("\t")).filter(Boolean);
+        return rows.length ? `【${n}】\n${rows.join("\n")}` : "";
+      }).filter(Boolean).join("\n\n");
+    }
+    throw new Error("この形式のファイルは読めません（PDF・Word（.docx）・Excel（.xlsx）・テキストのどれかにしてください）。");
   }
   async function readQa(f, topics) {
     const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
