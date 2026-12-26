@@ -241,9 +241,9 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
 
   function docSection(kind, label, name, files) {
     const sec = el("div");
-    sec.innerHTML = `<h3></h3><div class="cur muted"></div><ul class="docs"></ul>
+    sec.innerHTML = `<h3></h3><div class="cur muted"></div>
       <div class="row drop"><label class="file">＋ 資料を足す<input type="file" accept=".pdf,.docx,.xlsx,.txt,.md" multiple></label><span class="hint">ここにドラッグしても足せます（複数まとめて可）</span></div>
-      <div class="msg"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
+      <div class="msg"></div><ul class="docs"></ul><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
     $("h3", sec).textContent = label;
     const box = $(".msg", sec), input = $("input[type=file]", sec), ul = $(".docs", sec);
     let docs = [], fileList = [], replaceAt = null, firstDocs = null, busy = false;
@@ -372,6 +372,9 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
     const multi = topics.length > 1;
     const sec = el("section", "card");
     sec.innerHTML = `<h2>Q&amp;A</h2>
+      <div class="row"><button class="sub add">1問足す</button><button class="main put">登録する</button><button class="sub undo">登録前に戻す</button>
+      <label class="file">Excel・CSV から読み込む<input type="file" accept=".xlsx,.xls,.csv"></label><button class="sub export">Excel で書き出す</button></div>
+      <div class="msg"></div><div class="cur muted"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>
       <p class="muted">公式の資料に書いていない取り扱いや、よくある質問を、質問と答えの形で登録します。<br>
       「公開」の印で、利用者の画面に出すかどうかが決まります。<b>印の有無にかかわらず、登録したものはすべて AI が答えに使います。</b><br>
         ・印あり：AI が答えに使います。AI につながらないとき（月の上限に達したときなど）は、「よくある質問」として画面にもそのまま出ます。<br>
@@ -379,11 +382,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         ・取扱いのメモから移したものは、これまでどおり画面に出さないよう、印なしで登録してあります。<br>
       個人名・会社名・電話番号などは入れないでください。</p>
       <div class="filter"></div>
-      <div class="wrap"><table class="qa"><thead><tr><th>質問</th><th>答え</th><th>出典</th>${multi ? "<th>補助金</th>" : ""}<th>公開</th><th></th></tr></thead><tbody></tbody></table></div>
-      <div class="row"><button class="sub add">1問足す</button></div>
-      <div class="row"><button class="main put">登録する</button><button class="sub undo">登録前に戻す</button>
-      <label class="file">Excel・CSV から読み込む<input type="file" accept=".xlsx,.xls,.csv"></label><button class="sub export">Excel で書き出す</button></div>
-      <div class="msg"></div><div class="cur muted"></div><details><summary>これまでの版</summary><ul class="hist"></ul></details>`;
+      <div class="wrap"><table class="qa"><thead><tr><th>質問</th><th>答え</th><th>出典</th>${multi ? "<th>補助金</th>" : ""}<th>公開</th><th></th></tr></thead><tbody></tbody></table></div>`;
     const tb = $("tbody", sec), box = $(".msg", sec);
     let saved = [];
     const flt = $(".filter", sec);
@@ -436,7 +435,7 @@ summary{cursor:pointer;color:var(--muted);font-size:.85rem}
         }, firstFaq.length ? { text: `${firstFaq.length}問`, row: { faq: firstFaq } } : null, (r) => show(r.faq));
       } catch (e) { say(box, "読み込めませんでした：" + (e.message || e), false); }
     }
-    $(".add", sec).onclick = () => { const x = { q: "", a: "", src: "", t: only && only !== "-" ? only : "", pub: false }; list.push(x); draw(); tb.lastChild && $("textarea", tb.lastChild).focus(); };
+    $(".add", sec).onclick = () => { const x = { q: "", a: "", src: "", t: only && only !== "-" ? only : "", pub: false }; list.unshift(x); draw(); tb.firstChild && $("textarea", tb.firstChild).focus(); };
     $(".undo", sec).onclick = () => { list = saved.map((x) => ({ ...x })); draw(); say(box, "登録前の内容に戻しました。"); };
     $(".put", sec).onclick = async () => {
       const faq = clean(list);
